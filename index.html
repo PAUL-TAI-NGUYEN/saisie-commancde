@@ -27,8 +27,16 @@
 </head>
 <body>
 
+<!-- FENETRE 0 : activation de la licence (affichee seulement si aucune licence n'est enregistree) -->
+<div id="page0" class="page">
+  <h2>Activation de la licence</h2>
+  <p>Aucune licence n'est enregistrée sur ce téléphone. Scannez le QR code de votre licence pour activer l'application.</p>
+  <button id="scannerLicence">Scanner le QR code</button>
+  <div id="etatLicence" class="transcription">En attente du QR code.</div>
+</div>
+
 <!-- FENETRE 1 : en-tete de la commande -->
-<div id="page1" class="page active">
+<div id="page1" class="page">
   <h2>Nouvelle commande</h2>
 
   <label>Client (nom ou code)</label>
@@ -97,6 +105,37 @@
 <script>
 // Pont vers l'application Android (absent si la page est ouverte dans un navigateur)
 const Natif = window.AndroidVoix || null;
+
+// ====== LICENCE : demandee une seule fois, par QR code ======
+function afficherPage(id) {
+  document.querySelectorAll(".page").forEach(p => p.classList.remove("active"));
+  document.getElementById(id).classList.add("active");
+  window.scrollTo(0, 0);
+}
+// Vrai si une licence est deja enregistree sur le telephone
+function licenceEnregistree() {
+  // Dans un navigateur (sans l'application Android), aucune licence n'est demandee
+  if (!Natif || !Natif.lireLicence) return true;
+  try { return !!Natif.lireLicence(); } catch (e) { return false; }
+}
+// Appelee par l'application Android avec le texte lu dans le QR code
+window.resultatLicence = (texte) => {
+  if (!texte) { window.erreurLicence("QR code vide, recommencez."); return; }
+  Natif.enregistrerLicence(texte);
+  afficherPage("page1");
+  setTimeout(emailUtilisateur, 500);
+};
+// Appelee par l'application Android si la lecture echoue ou est annulee
+window.erreurLicence = (message) => {
+  document.getElementById("etatLicence").textContent = message;
+};
+document.getElementById("scannerLicence").addEventListener("click", () => {
+  if (!Natif || !Natif.scannerLicence) { alert("Disponible seulement dans l'application Android."); return; }
+  document.getElementById("etatLicence").textContent = "Ouverture de l'appareil photo...";
+  Natif.scannerLicence();
+});
+// Au lancement : licence deja enregistree -> saisie directe, sinon fenetre d'activation
+afficherPage(licenceEnregistree() ? "page1" : "page0");
 
 // ====== BASE ARTICLES (extraite de article.xml) : [code, libelle, libelle2, prix] ======
 let ARTICLES = [];
@@ -167,7 +206,7 @@ function trouverDate(texte) {
 
 // ====== RECHERCHE D'ARTICLE ======
 function normaliser(s) {
-  return s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+  return s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
 }
 // Erreurs de reconnaissance vocale frequentes -> mot attendu
 const CORRECTIONS = { "mars":"mat", "max":"mat", "mac":"mat", "mate":"mat", "mathe":"mat", "litre":"l", "litres":"l" };
@@ -514,7 +553,8 @@ function texteCsv() {
   if (toutes.length === 0) return null;
   const champ = (v) => '"' + String(v === undefined || v === null ? "" : v).replace(/"/g, '""') + '"';
   const corps = toutes.map(c => [c.client, c.date, c.code, c.produit, c.quantite, String(c.prix).replace(".", ","), String(c.total).replace(".", ",")].map(champ).join(";"));
-  return "﻿" + [entete].concat(corps).join("\n");
+  // Le caractere en tete permet a Excel de reconnaitre les accents
+  return "\ufeff" + [entete].concat(corps).join("\n");
 }
 
 ["export", "export1"].forEach(id => document.getElementById(id).addEventListener("click", () => {
@@ -531,7 +571,8 @@ function texteCsv() {
   lien.download = "commandes.csv";
   lien.click();
 }));
-  function emailUtilisateur() {
+
+function emailUtilisateur() {
   let e = localStorage.getItem("email") || "";
   while (!/^\S+@\S+\.\S+$/.test(e)) {
     e = prompt("Votre adresse email pour recevoir les commandes :", e);
@@ -541,7 +582,9 @@ function texteCsv() {
   localStorage.setItem("email", e);
   return e;
 }
-setTimeout(emailUtilisateur, 500);
+// L'email est demande au demarrage, sauf si la fenetre de licence est affichee :
+// dans ce cas il est demande juste apres l'activation
+if (licenceEnregistree()) setTimeout(emailUtilisateur, 500);
 </script>
 </body>
 </html>
