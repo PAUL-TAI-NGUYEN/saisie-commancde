@@ -135,8 +135,61 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void scannerLicence() {
-            runOnUiThread(MainActivity.this::demarrerScan);
+            runOnUiThread(MainActivity.this::preparerScan);
         }
+    }
+
+    // Affiche un message dans la fenetre d'activation de la licence
+    private void messageLicence(String message) {
+        js("window.erreurLicence(" + JSONObject.quote(message) + ")");
+    }
+
+    // Verifie que le lecteur de QR code de Google est installe sur le telephone.
+    // S'il manque, le telecharge en affichant l'avancement, puis ouvre le lecteur.
+    private void preparerScan() {
+        final com.google.android.gms.common.moduleinstall.ModuleInstallClient client =
+                com.google.android.gms.common.moduleinstall.ModuleInstall.getClient(this);
+        com.google.android.gms.common.api.OptionalModuleApi lecteur = GmsBarcodeScanning.getClient(this);
+
+        com.google.android.gms.common.moduleinstall.InstallStatusListener suivi =
+                new com.google.android.gms.common.moduleinstall.InstallStatusListener() {
+            @Override
+            public void onInstallStatusUpdated(
+                    com.google.android.gms.common.moduleinstall.ModuleInstallStatusUpdate maj) {
+                int etat = maj.getInstallState();
+                if (etat == com.google.android.gms.common.moduleinstall.ModuleInstallStatusUpdate.InstallState.STATE_COMPLETED) {
+                    client.unregisterListener(this);
+                    messageLicence("Lecteur de QR code installé. Ouverture de l'appareil photo...");
+                    runOnUiThread(MainActivity.this::demarrerScan);
+                } else if (etat == com.google.android.gms.common.moduleinstall.ModuleInstallStatusUpdate.InstallState.STATE_FAILED
+                        || etat == com.google.android.gms.common.moduleinstall.ModuleInstallStatusUpdate.InstallState.STATE_CANCELED) {
+                    client.unregisterListener(this);
+                    messageLicence("Téléchargement du lecteur de QR code impossible. Vérifiez la connexion internet puis recommencez.");
+                } else if (maj.getProgressInfo() != null && maj.getProgressInfo().getTotalBytesToDownload() > 0) {
+                    long pct = maj.getProgressInfo().getBytesDownloaded() * 100
+                            / maj.getProgressInfo().getTotalBytesToDownload();
+                    messageLicence("Téléchargement du lecteur de QR code : " + pct + " %. Merci de patienter...");
+                } else {
+                    messageLicence("Installation du lecteur de QR code en cours. Merci de patienter...");
+                }
+            }
+        };
+
+        messageLicence("Vérification du lecteur de QR code...");
+        client.installModules(
+                com.google.android.gms.common.moduleinstall.ModuleInstallRequest.newBuilder()
+                        .addApi(lecteur)
+                        .setListener(suivi)
+                        .build())
+                .addOnSuccessListener(reponse -> {
+                    if (reponse.areModulesAlreadyInstalled()) {
+                        demarrerScan();
+                    } else {
+                        messageLicence("Premier lancement : téléchargement du lecteur de QR code. Merci de patienter, cela peut prendre une à deux minutes...");
+                    }
+                })
+                .addOnFailureListener(e -> messageLicence(
+                        "Téléchargement du lecteur de QR code impossible : " + e.getMessage()));
     }
 
     // Ouvre le lecteur de QR code de Google et renvoie le texte lu a la page
