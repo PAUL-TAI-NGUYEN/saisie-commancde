@@ -21,50 +21,61 @@ jobs:
           M=projet/app/src/main
           mkdir -p $M/java/fr/ngplus/commandes $M/assets $M/res/values $M/res/drawable $M/res/mipmap-anydpi-v26
           cp "$(trouve AndroidManifest.xml)" $M/
-          cp "$(trouve MainActivity.java)"   $M/java/fr/ngplus/commandes/
-          cp "$(trouve index.html)"          $M/assets/
-          cp "$(trouve strings.xml)"         $M/res/values/
-          cp "$(trouve styles.xml)"          $M/res/values/
-          cp "$(trouve ic_micro.xml)"        $M/res/drawable/
-          cp "$(trouve ic_launcher.xml)"     $M/res/mipmap-anydpi-v26/
+          cp "$(trouve MainActivity.java)" $M/java/fr/ngplus/commandes/
+          cp "$(trouve index.html)" $M/assets/
+          cp "$(trouve strings.xml)" $M/res/values/
+          cp "$(trouve styles.xml)" $M/res/values/
+          cp "$(trouve ic_micro.xml)" $M/res/drawable/
+          cp "$(trouve ic_launcher.xml)" $M/res/mipmap-anydpi-v26/
 
           cat > projet/settings.gradle <<'EOF'
-          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          pluginManagement {
+            repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
           dependencyResolutionManagement {
-              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-              repositories { google(); mavenCentral() }
+            repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+            repositories { google(); mavenCentral() }
           }
           rootProject.name = "Commandes"
           include ':app'
           EOF
 
           cat > projet/build.gradle <<'EOF'
-          plugins { id 'com.android.application' version '8.7.3' apply false }
+          plugins {
+            id 'com.android.application' version '8.7.3' apply false
+          }
           EOF
 
           cat > projet/gradle.properties <<'EOF'
           org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
           android.nonTransitiveRClass=true
+          android.useAndroidX=true
           EOF
 
           cat > projet/app/build.gradle <<'EOF'
-          plugins { id 'com.android.application' }
+          plugins {
+            id 'com.android.application'
+          }
           android {
-              namespace 'fr.ngplus.commandes'
-              compileSdk 34
-              defaultConfig {
-                  applicationId "fr.ngplus.commandes"
-                  minSdk 26
-                  targetSdk 34
-                  versionCode 1
-                  versionName "1.0"
-              }
-              compileOptions {
-                  sourceCompatibility JavaVersion.VERSION_17
-                  targetCompatibility JavaVersion.VERSION_17
-              }
+            namespace 'fr.ngplus.commandes'
+            compileSdk 34
+            defaultConfig {
+              applicationId "fr.ngplus.commandes"
+              minSdk 26
+              targetSdk 34
+              versionCode 1
+              versionName "1.0"
+            }
+            compileOptions {
+              sourceCompatibility JavaVersion.VERSION_17
+              targetCompatibility JavaVersion.VERSION_17
+            }
+          }
+          dependencies {
+            implementation 'com.google.android.gms:play-services-code-scanner:16.1.0'
           }
           EOF
+
           find projet -type f | sort
 
       - uses: actions/setup-java@v4
@@ -72,7 +83,6 @@ jobs:
           distribution: temurin
           java-version: 17
 
-     
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.14.3
