@@ -16,27 +16,21 @@
   td, th { border: 1px solid #ccc; padding: 6px; font-size: 14px; }
   .page { display: none; }
   .page.active { display: block; }
-  .total { font-size: 18px; font-weight: bold; margin-top: 12px; }
   .transcription { background: #f3f3f3; padding: 10px; min-height: 24px; margin-top: 10px; }
   .transcription.ecoute { background: #e3f0ff; color: #1a73e8; font-weight: bold; }
-  #suggestions { margin-top: 6px; }
-  #suggestions div { border: 1px solid #99c; background: #eef; padding: 8px; margin-top: 4px; cursor: pointer; font-size: 14px; }
-  #suggestions div:hover { background: #dde; }
+  .suggestions { margin-top: 6px; }
+  .suggestions div { border: 1px solid #99c; background: #eef; padding: 8px; margin-top: 4px; cursor: pointer; font-size: 14px; }
+  .suggestions div:hover { background: #dde; }
   .code { color: #060; font-weight: bold; }
+  .info { margin-top: 4px; font-size: 14px; }
+  #donnees { border: 1px solid #ccc; border-radius: 6px; padding: 8px 10px; margin-top: 14px; font-size: 14px; }
+  #donnees button { padding: 8px 12px; font-size: 14px; }
 </style>
 </head>
 <body>
 
-<!-- FENETRE 0 : activation de la licence (affichee seulement si aucune licence n'est enregistree) -->
-<div id="page0" class="page">
-  <h2>Activation de la licence</h2>
-  <p>Aucune licence n'est enregistrée sur ce téléphone. Scannez le QR code de votre licence pour activer l'application.</p>
-  <button id="scannerLicence">Scanner le QR code</button>
-  <div id="etatLicence" class="transcription">En attente du QR code.</div>
-</div>
-
 <!-- FENETRE 1 : en-tete de la commande -->
-<div id="page1" class="page">
+<div id="page1" class="page active">
   <h2>Nouvelle commande</h2>
 
   <label>Client (nom ou code)</label>
@@ -44,6 +38,8 @@
     <input id="client">
     <button data-champ="client">&#127897;&#65039;</button>
   </div>
+  <div id="suggestionsClient" class="suggestions"></div>
+  <div class="info">Code client : <span id="codeClient" class="code">-</span> <span id="villeClient"></span></div>
 
   <label>Date de livraison</label>
   <div class="ligne-saisie">
@@ -51,15 +47,18 @@
     <button data-champ="date">&#127897;&#65039;</button>
   </div>
 
-  <label>Fichier des articles (article.xml)</label>
-  <input type="file" id="fichierArticles" accept=".xml,text/xml,application/xml">
-  <div id="etatArticles" style="margin-top:6px;color:#a00;">Aucun article chargé.</div>
-
   <div id="transcription1" class="transcription">Cliquez sur un micro et parlez.</div>
   <button id="suivant">Page suivante &rarr;</button>
   <hr>
-  <button id="export1">Envoyer la commande par email</button>
+  <button id="export1">Exporter en CSV</button>
   <span id="nbEnregistrees">0 ligne enregistrée</span>
+
+  <!-- Etat des fichiers Article.xml et Client.xml (Stockage interne > Documents > Android) -->
+  <div id="donnees">
+    <div id="etatDonnees" style="color:#555;">Articles et clients : en attente...</div>
+    <button id="autoriser" style="display:none;">Autoriser l'accès aux fichiers</button>
+    <button id="relire" style="display:none;">Relire les fichiers</button>
+  </div>
 </div>
 
 <!-- FENETRE 2 : lignes d'articles -->
@@ -71,7 +70,7 @@
     <input id="produit">
     <button data-article="produit">&#127897;&#65039;</button>
   </div>
-  <div id="suggestions"></div>
+  <div id="suggestions" class="suggestions"></div>
   <div>Code article : <span id="codeArticle" class="code">-</span></div>
 
   <label>Quantit&eacute; (ex. 3 ou 3 cartons)</label>
@@ -80,65 +79,32 @@
     <button data-article="quantite">&#127897;&#65039;</button>
   </div>
 
-  <label>Prix unitaire (&euro;)</label>
-  <div class="ligne-saisie">
-    <input id="prix" type="number" step="0.01" inputmode="decimal">
-    <button data-article="prix">&#127897;&#65039;</button>
-  </div>
-
   <div id="transcription2" class="transcription">Cliquez sur le micro d'un champ et dites seulement la valeur.</div>
 
   <button id="ajouter">Ajouter la ligne</button>
   <button id="microCommande">&#127897;&#65039; Commande vocale</button>
 
   <table id="lignes">
-    <thead><tr><th>Code</th><th>Produit</th><th>Qt&eacute;</th><th>Prix</th><th>Total</th><th></th></tr></thead>
+    <thead><tr><th>Code</th><th>Produit</th><th>Qt&eacute;</th><th></th></tr></thead>
     <tbody></tbody>
   </table>
-  <div class="total">Total commande : <span id="totalCommande">0.00</span> &euro;</div>
 
   <button id="retour">&larr; Retour</button>
   <button id="valider">Valider la commande</button>
-  <button id="export">Envoyer la commande par email</button>
+  <button id="export">Exporter en CSV</button>
 </div>
 
 <script>
 // Pont vers l'application Android (absent si la page est ouverte dans un navigateur)
 const Natif = window.AndroidVoix || null;
 
-// ====== LICENCE : demandee une seule fois, par QR code ======
-function afficherPage(id) {
-  document.querySelectorAll(".page").forEach(p => p.classList.remove("active"));
-  document.getElementById(id).classList.add("active");
-  window.scrollTo(0, 0);
-}
-// Vrai si une licence est deja enregistree sur le telephone
-function licenceEnregistree() {
-  // Dans un navigateur (sans l'application Android), aucune licence n'est demandee
-  if (!Natif || !Natif.lireLicence) return true;
-  try { return !!Natif.lireLicence(); } catch (e) { return false; }
-}
-// Appelee par l'application Android avec le texte lu dans le QR code
-window.resultatLicence = (texte) => {
-  if (!texte) { window.erreurLicence("QR code vide, recommencez."); return; }
-  Natif.enregistrerLicence(texte);
-  afficherPage("page1");
-  setTimeout(emailUtilisateur, 500);
-};
-// Appelee par l'application Android si la lecture echoue ou est annulee
-window.erreurLicence = (message) => {
-  document.getElementById("etatLicence").textContent = message;
-};
-document.getElementById("scannerLicence").addEventListener("click", () => {
-  if (!Natif || !Natif.scannerLicence) { alert("Disponible seulement dans l'application Android."); return; }
-  document.getElementById("etatLicence").textContent = "Ouverture de l'appareil photo...";
-  Natif.scannerLicence();
-});
-// Au lancement : licence deja enregistree -> saisie directe, sinon fenetre d'activation
-afficherPage(licenceEnregistree() ? "page1" : "page0");
-
-// ====== BASE ARTICLES (extraite de article.xml) : [code, libelle, libelle2, prix] ======
-let ARTICLES = [];
+// ====== DONNEES ======
+// Les fichiers Article.xml et Client.xml sont lus par l'application sur le telephone, dans
+// Stockage interne > Documents > Android. La recherche d'article se fait dans l'application
+// (le fichier est trop gros pour la page) ; la liste des clients, courte, est gardee ici.
+let CLIENTS = [];        // [code, nom, ville, code postal]
+let INDEX_CLIENTS = [];
+let nbArticles = 0;
 
 // ====== OUTILS ======
 const NOMBRES = {
@@ -204,66 +170,97 @@ function trouverDate(texte) {
   return "";
 }
 
-// ====== RECHERCHE D'ARTICLE ======
+// ====== RECHERCHE ======
 function normaliser(s) {
-  return s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+  return String(s).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
 }
-// Erreurs de reconnaissance vocale frequentes -> mot attendu
-const CORRECTIONS = { "mars":"mat", "max":"mat", "mac":"mat", "mate":"mat", "mathe":"mat", "litre":"l", "litres":"l" };
-function preparer(s) {
-  return normaliser(s).split(" ").map(w => CORRECTIONS[w] || w).join(" ");
-}
-// Index pre-calcule
-function nettoyerLib2(s) { return s.replace(/\*+[^*]*\*+/g, " ").replace(/\*+/g, " "); }
-let INDEX = [];
-function construireIndex() {
-  INDEX = ARTICLES.map(a => {
-    const txt = preparer(a[1] + " " + nettoyerLib2(a[2]));
-    return { a: a, mots: txt.split(" "), txt: txt };
+
+// ---- Clients ----
+function construireIndexClients() {
+  INDEX_CLIENTS = CLIENTS.map(c => {
+    const nom = normaliser(c[1]);
+    const txt = (nom + " " + normaliser(c[2])).trim();
+    return { c: c, code: normaliser(c[0]).replace(/ /g, ""), motsNom: nom.split(" ").filter(Boolean), mots: txt.split(" ").filter(Boolean), txt: txt };
   });
 }
 
-// "15 l" ou "15l" dans la requete doit correspondre a "15L" dans le libelle
-function adapterRequete(req) {
-  return preparer(req).replace(/(\d+)\s+l\b/g, "$1l");
-}
-function adapterLibelle(txt) {
-  return txt.replace(/(\d+)\s+l\b/g, "$1l");
-}
-
-function chercherArticles(requete, n) {
-  if (INDEX.length === 0) return [];
-  const mots = adapterRequete(requete).split(" ").filter(Boolean);
-  if (mots.length === 0) return [];
+function chercherClients(requete, n) {
+  const req = normaliser(requete);
+  const mots = req.split(" ").filter(Boolean);
+  if (INDEX_CLIENTS.length === 0 || mots.length === 0) return [];
+  // Code client dit ou tape exactement : on le prend directement
+  const codeDit = req.replace(/ /g, "");
+  const exact = INDEX_CLIENTS.filter(it => it.code && it.code === codeDit);
+  if (exact.length === 1) return [{ score: 100, c: exact[0].c }];
   const res = [];
-  for (const it of INDEX) {
-    const txt = adapterLibelle(it.txt);
-    const ws = txt.split(" ");
+  for (const it of INDEX_CLIENTS) {
     let score = 0;
     for (const m of mots) {
-      if (ws.includes(m)) score += 3;
-      else if (ws.some(w => w.startsWith(m))) score += 2;
-      else if (txt.includes(m)) score += 1;
+      if (it.mots.includes(m)) score += 3;
+      else if (it.mots.some(w => w.startsWith(m))) score += 2;
+      else if (it.txt.includes(m)) score += 1;
       else score -= 2;
     }
-    // Malus pour les mots du libelle non dits
-    const wsPrincipal = adapterLibelle(preparer(it.a[1])).split(" ").filter(Boolean);
-    const nonDits = wsPrincipal.filter(w => !mots.includes(w) && !mots.some(m => w.startsWith(m))).length;
+    // Malus pour les mots du nom non dits
+    const nonDits = it.motsNom.filter(w => !mots.some(m => w.startsWith(m))).length;
     score -= nonDits * 0.5;
-    if (score > 0) res.push({ score: score, a: it.a });
+    if (score > 0) res.push({ score: score, c: it.c });
   }
-  res.sort((x, y) => y.score - x.score || x.a[1].length - y.a[1].length);
+  res.sort((x, y) => y.score - x.score || x.c[1].length - y.c[1].length);
   return res.slice(0, n);
 }
 
-let articleChoisi = null; // [code, libelle, libelle2, prix]
+let clientChoisi = null; // [code, nom, ville, code postal]
+
+function afficherClientChoisi() {
+  document.getElementById("codeClient").textContent = clientChoisi ? (clientChoisi[0] || "-") : "-";
+  document.getElementById("villeClient").textContent = clientChoisi ? [clientChoisi[3], clientChoisi[2]].filter(Boolean).join(" ") : "";
+}
+
+function choisirClient(c) {
+  clientChoisi = c;
+  document.getElementById("client").value = c[1] || c[0];
+  document.getElementById("suggestionsClient").innerHTML = "";
+  afficherClientChoisi();
+}
+
+function proposerClients(phrase) {
+  const sugg = document.getElementById("suggestionsClient");
+  sugg.innerHTML = "";
+  clientChoisi = null;
+  afficherClientChoisi();
+  if (CLIENTS.length === 0) return;   // pas de liste : le nom reste tel qu'il a ete dit
+  const res = chercherClients(phrase, 5);
+  if (res.length === 0) {
+    sugg.textContent = "Client non trouvé dans la liste. Reformulez ou corrigez à la main.";
+    return;
+  }
+  // Un seul meilleur score net : on le prend directement
+  if (res.length === 1 || res[0].score - res[1].score >= 3) {
+    choisirClient(res[0].c);
+    return;
+  }
+  res.forEach(r => {
+    const div = document.createElement("div");
+    div.textContent = r.c[0] + " - " + r.c[1] + (r.c[2] ? " (" + r.c[2] + ")" : "");
+    div.addEventListener("click", () => choisirClient(r.c));
+    sugg.appendChild(div);
+  });
+}
+
+// ---- Articles ----
+let articleChoisi = null; // { c: code, l: libelle }
 
 function choisirArticle(a) {
   articleChoisi = a;
-  document.getElementById("produit").value = a[1];
-  document.getElementById("codeArticle").textContent = a[0];
-  if (a[3] > 0) document.getElementById("prix").value = a[3];
+  document.getElementById("produit").value = a.l;
+  document.getElementById("codeArticle").textContent = a.c;
   document.getElementById("suggestions").innerHTML = "";
+}
+
+function chercherArticles(phrase, n) {
+  if (!Natif || !Natif.chercherArticles) return [];
+  try { return JSON.parse(Natif.chercherArticles(phrase, n)) || []; } catch (e) { return []; }
 }
 
 function proposerArticles(phrase) {
@@ -271,82 +268,51 @@ function proposerArticles(phrase) {
   sugg.innerHTML = "";
   articleChoisi = null;
   document.getElementById("codeArticle").textContent = "-";
+  if (nbArticles === 0) {
+    sugg.textContent = "Aucun article chargé : vérifiez Article.xml dans Documents/Android (voir en bas de la page 1).";
+    return;
+  }
   const res = chercherArticles(phrase, 5);
   if (res.length === 0) {
-    sugg.textContent = INDEX.length === 0
-      ? "Chargez d'abord le fichier article.xml sur la page 1."
-      : "Aucun article trouvé. Reformulez ou corrigez à la main.";
+    sugg.textContent = "Aucun article trouvé. Reformulez ou corrigez à la main.";
     return;
   }
   // Un seul meilleur score net : on le prend directement
-  if (res.length === 1 || res[0].score - res[1].score >= 3) {
-    choisirArticle(res[0].a);
+  if (res.length === 1 || res[0].s - res[1].s >= 3) {
+    choisirArticle(res[0]);
     return;
   }
   res.forEach(r => {
     const div = document.createElement("div");
-    div.textContent = r.a[0] + " - " + r.a[1] + " (" + r.a[3].toFixed(2) + " €)";
-    div.addEventListener("click", () => choisirArticle(r.a));
+    div.textContent = r.c + " - " + r.l;
+    div.addEventListener("click", () => choisirArticle(r));
     sugg.appendChild(div);
   });
 }
 
+// ====== ETAT DES DONNEES (envoye par l'application) ======
+// o.e : "acces" (autorisation a donner), "lecture" (en cours), "pret" ou "erreur"
+window.etatDonnees = (o) => {
+  const etat = document.getElementById("etatDonnees");
+  const autoriser = document.getElementById("autoriser");
+  const relire = document.getElementById("relire");
+  nbArticles = o.a || 0;
+  etat.textContent = o.m || "";
+  etat.style.color = o.e === "pret" ? "#060" : (o.e === "lecture" ? "#555" : "#a00");
+  autoriser.style.display = o.e === "acces" ? "inline-block" : "none";
+  relire.style.display = (o.e === "pret" || o.e === "erreur") ? "inline-block" : "none";
+  if (o.e === "pret" || o.e === "erreur") {
+    try { CLIENTS = JSON.parse(Natif.lireClients()) || []; } catch (e) { CLIENTS = []; }
+    construireIndexClients();
+  }
+};
 
-// ====== CHARGEMENT DU FICHIER ARTICLES (article.xml) ======
-function nettoyerTexte(s) { return (s || "").replace(/\s+/g, " ").replace(/^[ .]+|[ .]+$/g, ""); }
+document.getElementById("autoriser").addEventListener("click", () => { if (Natif) Natif.autoriserFichiers(); });
+document.getElementById("relire").addEventListener("click", () => { if (Natif) Natif.relireFichiers(); });
 
-function afficherEtatArticles(suffixe) {
-  const etat = document.getElementById("etatArticles");
-  etat.style.color = "#060";
-  etat.textContent = ARTICLES.length + " articles chargés" + (suffixe || ".");
+if (!Natif) {
+  document.getElementById("etatDonnees").textContent = "Articles et clients : disponibles uniquement dans l'application Android.";
 }
-
-// Au demarrage : reprend la liste memorisee par l'application (pas besoin de rechoisir le fichier)
-if (Natif && Natif.lireArticles) {
-  try {
-    const memo = Natif.lireArticles();
-    if (memo) {
-      ARTICLES = JSON.parse(memo);
-      construireIndex();
-      afficherEtatArticles(" (mémorisés). Choisissez un fichier pour mettre à jour.");
-    }
-  } catch (e) { ARTICLES = []; }
-}
-
-document.getElementById("fichierArticles").addEventListener("change", (e) => {
-  const fichier = e.target.files[0];
-  if (!fichier) return;
-  const etat = document.getElementById("etatArticles");
-  etat.style.color = "#555";
-  etat.textContent = "Lecture du fichier en cours...";
-  const lecteur = new FileReader();
-  lecteur.onload = () => {
-    try {
-      const xml = new DOMParser().parseFromString(lecteur.result, "text/xml");
-      if (xml.querySelector("parsererror")) throw new Error("XML invalide");
-      const liste = [];
-      xml.querySelectorAll("TABLE_CONTENU").forEach(n => {
-        const v = (nom) => { const x = n.querySelector(nom); return x ? x.textContent : ""; };
-        const code = (v("Cdart") || "").trim();
-        const lib = nettoyerTexte(v("Libart"));
-        if (!code || !lib) return;
-        liste.push([code, lib, nettoyerTexte(v("Libart2")), parseFloat(v("Px_t1")) || 0]);
-      });
-      if (liste.length === 0) throw new Error("aucun article trouvé dans ce fichier");
-      ARTICLES = liste;
-      construireIndex();
-      let memorise = false;
-      if (Natif && Natif.sauverArticles) {
-        try { memorise = Natif.sauverArticles(JSON.stringify(ARTICLES)); } catch (e2) {}
-      }
-      afficherEtatArticles(memorise ? " et mémorisés." : ".");
-    } catch (err) {
-      etat.style.color = "#a00";
-      etat.textContent = "Erreur de lecture : " + err.message;
-    }
-  };
-  lecteur.readAsText(fichier);
-});
 
 // ====== RECONNAISSANCE VOCALE ======
 // Dans l'application Android : moteur vocal du telephone (via Natif.ecouter).
@@ -402,7 +368,9 @@ document.querySelectorAll("[data-champ]").forEach(btn => {
     ecouter((phrase) => {
       zone.textContent = "« " + phrase + " »";
       if (champ === "client") {
-        document.getElementById("client").value = phrase.replace(/^(client|commande)\s+(pour\s+)?/i, "").replace(/[.]+$/, "").trim();
+        const nom = phrase.replace(/^(client|commande)\s+(pour\s+)?/i, "").replace(/[.]+$/, "").trim();
+        document.getElementById("client").value = nom;
+        proposerClients(nom);
       } else {
         const d = trouverDate(phrase);
         if (d) document.getElementById("date").value = d;
@@ -410,6 +378,12 @@ document.querySelectorAll("[data-champ]").forEach(btn => {
       }
     }, zone);
   });
+});
+
+// Si l'utilisateur tape ou corrige le client a la main, on relance la recherche
+document.getElementById("client").addEventListener("change", (e) => {
+  if (e.target.value.trim()) proposerClients(e.target.value);
+  else { clientChoisi = null; afficherClientChoisi(); document.getElementById("suggestionsClient").innerHTML = ""; }
 });
 
 document.getElementById("suivant").addEventListener("click", () => {
@@ -436,11 +410,7 @@ document.querySelectorAll("[data-article]").forEach(btn => {
         proposerArticles(valeur);
         return;
       }
-      if (champ === "prix") {
-        const nb = valeur.match(/\d+[.,]?\d*/);
-        if (nb) valeur = nb[0].replace(",", ".");
-        else { const p = versNombre(valeur.split(/\s+/)[0]); valeur = p !== null ? p : ""; }
-      } else if (champ === "quantite") {
+      if (champ === "quantite") {
         const premier = valeur.split(/\s+/)[0];
         const q = versNombre(premier);
         if (q !== null && isNaN(parseFloat(premier))) valeur = q + " " + valeur.split(/\s+/).slice(1).join(" ");
@@ -472,12 +442,9 @@ document.getElementById("microCommande").addEventListener("click", () => {
 function afficherLignes() {
   const corps = document.querySelector("#lignes tbody");
   corps.innerHTML = "";
-  let total = 0;
   lignes.forEach((l, i) => {
-    const t = extraireNombre(l.quantite) * l.prix;   // calcul avec le nombre seul
-    total += t;
     const tr = document.createElement("tr");
-    [l.code || "-", l.produit, l.quantite, l.prix, t.toFixed(2)].forEach(v => {
+    [l.code || "-", l.produit, l.quantite].forEach(v => {
       const td = document.createElement("td");
       td.textContent = v;
       tr.appendChild(td);
@@ -490,17 +457,15 @@ function afficherLignes() {
     tr.appendChild(tdSupp);
     corps.appendChild(tr);
   });
-  document.getElementById("totalCommande").textContent = total.toFixed(2);
 }
 
 document.getElementById("ajouter").addEventListener("click", () => {
   const produit = document.getElementById("produit").value.trim();
   const quantite = document.getElementById("quantite").value.trim();
-  const prix = parseFloat(document.getElementById("prix").value) || 0;
   if (!produit || !(extraireNombre(quantite) > 0)) { alert("Produit et quantité sont obligatoires."); return; }
-  lignes.push({ code: articleChoisi ? articleChoisi[0] : "", produit: produit, quantite: quantite, prix: prix });
+  lignes.push({ code: articleChoisi ? articleChoisi.c : "", produit: produit, quantite: quantite });
   afficherLignes();
-  ["produit", "quantite", "prix"].forEach(id => document.getElementById(id).value = "");
+  ["produit", "quantite"].forEach(id => document.getElementById(id).value = "");
   document.getElementById("codeArticle").textContent = "-";
   document.getElementById("suggestions").innerHTML = "";
   articleChoisi = null;
@@ -521,9 +486,9 @@ document.getElementById("valider").addEventListener("click", () => {
   if (lignes.length === 0) { alert("Ajoutez au moins une ligne."); return; }
   const client = document.getElementById("client").value.trim();
   const date = document.getElementById("date").value;
+  const codeClient = clientChoisi ? clientChoisi[0] : "";
   lignes.forEach(l => {
-    commandes.push({ client: client, date: date, code: l.code, produit: l.produit, quantite: l.quantite, prix: l.prix,
-                     total: (extraireNombre(l.quantite) * l.prix).toFixed(2) });
+    commandes.push({ client: client, codeClient: codeClient, date: date, code: l.code, produit: l.produit, quantite: l.quantite });
   });
   try { localStorage.setItem("commandes", JSON.stringify(commandes)); } catch (e) {}
   majCompteur();
@@ -532,6 +497,9 @@ document.getElementById("valider").addEventListener("click", () => {
   afficherLignes();
   document.getElementById("client").value = "";
   document.getElementById("date").value = "";
+  clientChoisi = null;
+  afficherClientChoisi();
+  document.getElementById("suggestionsClient").innerHTML = "";
   document.getElementById("page2").classList.remove("active");
   document.getElementById("page1").classList.add("active");
 });
@@ -543,18 +511,17 @@ function majCompteur() {
 majCompteur();
 
 function texteCsv() {
-  const entete = "Client;Livraison;Code article;Produit;Quantité;Prix;Total";
+  const entete = "Code client;Client;Livraison;Code article;Produit;Quantité";
   // Lignes affichees a l'ecran (pas encore validees) + commandes deja validees
   const clientEcran = document.getElementById("client").value.trim();
   const dateEcran = document.getElementById("date").value;
-  const affichees = lignes.map(l => ({ client: clientEcran, date: dateEcran, code: l.code, produit: l.produit, quantite: l.quantite, prix: l.prix,
-                                       total: (extraireNombre(l.quantite) * l.prix).toFixed(2) }));
+  const codeClientEcran = clientChoisi ? clientChoisi[0] : "";
+  const affichees = lignes.map(l => ({ client: clientEcran, codeClient: codeClientEcran, date: dateEcran, code: l.code, produit: l.produit, quantite: l.quantite }));
   const toutes = commandes.concat(affichees);
   if (toutes.length === 0) return null;
   const champ = (v) => '"' + String(v === undefined || v === null ? "" : v).replace(/"/g, '""') + '"';
-  const corps = toutes.map(c => [c.client, c.date, c.code, c.produit, c.quantite, String(c.prix).replace(".", ","), String(c.total).replace(".", ",")].map(champ).join(";"));
-  // Le caractere en tete permet a Excel de reconnaitre les accents
-  return "\ufeff" + [entete].concat(corps).join("\n");
+  const corps = toutes.map(c => [c.codeClient, c.client, c.date, c.code, c.produit, c.quantite].map(champ).join(";"));
+  return "﻿" + [entete].concat(corps).join("\n");
 }
 
 ["export", "export1"].forEach(id => document.getElementById(id).addEventListener("click", () => {
@@ -562,7 +529,7 @@ function texteCsv() {
   if (texte === null) { alert("Aucune ligne à exporter."); return; }
   if (Natif) {
     // L'application enregistre dans Telechargements puis propose de l'envoyer
-    Natif.enregistrerCsv(texte, emailUtilisateur());
+    Natif.enregistrerCsv(texte);
     return;
   }
   const blob = new Blob([texte], { type: "text/csv;charset=utf-8" });
@@ -572,19 +539,8 @@ function texteCsv() {
   lien.click();
 }));
 
-function emailUtilisateur() {
-  let e = localStorage.getItem("email") || "";
-  while (!/^\S+@\S+\.\S+$/.test(e)) {
-    e = prompt("Votre adresse email pour recevoir les commandes :", e);
-    if (e === null) return "";
-    e = e.trim();
-  }
-  localStorage.setItem("email", e);
-  return e;
-}
-// L'email est demande au demarrage, sauf si la fenetre de licence est affichee :
-// dans ce cas il est demande juste apres l'activation
-if (licenceEnregistree()) setTimeout(emailUtilisateur, 500);
+// La page est prete : l'application peut lire les fichiers et envoyer leur etat
+if (Natif && Natif.pagePrete) Natif.pagePrete();
 </script>
 </body>
 </html>

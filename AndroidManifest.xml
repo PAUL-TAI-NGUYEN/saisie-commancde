@@ -4,6 +4,12 @@
     <!-- Micro pour la saisie vocale -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
+    <!-- Lecture de Article.xml et Client.xml dans Stockage interne > Documents > Android.
+         Android 11 et plus : "Acces a tous les fichiers", a activer une fois dans l'ecran propose.
+         Android 8 a 10 : simple autorisation de lecture. -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+
     <!-- Necessaire depuis Android 11 pour trouver le service de reconnaissance vocale -->
     <queries>
         <intent>
@@ -13,6 +19,8 @@
 
     <application
         android:allowBackup="true"
+        android:largeHeap="true"
+        android:requestLegacyExternalStorage="true"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:label="@string/app_name"
