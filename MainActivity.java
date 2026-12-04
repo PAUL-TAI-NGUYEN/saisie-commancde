@@ -5,13 +5,15 @@ import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.ContentValues;
 import android.content.Intent;
+import android.content.UriPermission;
 import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.provider.DocumentsContract;
 import android.provider.MediaStore;
-import android.provider.Settings;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
@@ -56,15 +58,20 @@ import java.util.regex.Pattern;
  * Le code Java fournit a la page ce que la WebView ne sait pas faire seule :
  *  - la reconnaissance vocale (moteur Android, en francais)
  *  - la lecture de Article.xml et Client.xml, deposes sur le telephone dans
- *    Stockage interne > Documents > Android (voir la classe Catalogue)
+ *    Stockage interne > Documents > Android (voir la classe Catalogue). L'utilisateur
+ *    designe ce dossier une seule fois ; aucune autorisation speciale n'est demandee.
  *  - la recherche d'article dans le catalogue
  *  - l'enregistrement du CSV dans Telechargements et son partage
  */
 public class MainActivity extends Activity {
 
     private static final int REQ_MICRO = 2;
-    private static final int REQ_STOCKAGE = 3;
-    private static final String DOSSIER_DONNEES = "Android";          // dans Documents
+    private static final int REQ_DOSSIER = 3;
+    private static final String REGLAGES = "reglages";
+    private static final String CLE_DOSSIER = "dossierDonnees";
+    // Dossier propose a l'ouverture du selecteur : Stockage interne > Documents > Android
+    private static final String DOSSIER_PROPOSE =
+            "content://com.android.externalstorage.documents/document/primary%3ADocuments%2FAndroid";
     private static final String FICHIER_ARTICLES = "Article.xml";
     private static final String FICHIER_CLIENTS = "Client.xml";
     private static final String CACHE_ARTICLES = "articles.cache";
@@ -109,7 +116,7 @@ public class MainActivity extends Activity {
         new File(getFilesDir(), "articles.json").delete();
     }
 
-    // Au retour dans l'application (par exemple apres l'ecran d'autorisation des fichiers)
+    // Au retour dans l'application : relit les fichiers s'ils ont ete remplaces
     @Override
     protected void onResume() {
         super.onResume();
@@ -137,10 +144,10 @@ public class MainActivity extends Activity {
             });
         }
 
-        /** Bouton "Autoriser l'acces aux fichiers". */
+        /** Bouton "Choisir le dossier des fichiers". */
         @JavascriptInterface
         public void autoriserFichiers() {
-            runOnUiThread(MainActivity.this::demanderAccesFichiers);
+            runOnUiThread(MainActivity.this::choisirDossier);
         }
 
         /** Bouton "Relire les fichiers". */
@@ -170,36 +177,89 @@ public class MainActivity extends Activity {
         }
     }
 
-    // ====== Donnees : Article.xml et Client.xml dans Documents/Android ======
-    private File dossierDonnees() {
-        return new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS),
-                DOSSIER_DONNEES);
-    }
+    // ====== Donnees : Article.xml et Client.xml dans le dossier designe par l'utilisateur ======
 
-    private boolean accesFichiers() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            return Environment.isExternalStorageManager();
+    /** Un fichier du dossier des donnees. */
+    private static final class Doc {
+        final Uri uri;
+        final long taille;
+        final long modifie;
+
+        Doc(Uri uri, long taille, long modifie) {
+            this.uri = uri;
+            this.taille = taille;
+            this.modifie = modifie;
         }
-        return checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
+
+        String signature() {
+            return Catalogue.signature(taille, modifie);
+        }
     }
 
-    private void demanderAccesFichiers() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            // Android 11 et plus : ecran "Acces a tous les fichiers", a activer une seule fois
-            try {
-                startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                        Uri.parse("package:" + getPackageName())));
-            } catch (ActivityNotFoundException e) {
-                try {
-                    startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
-                } catch (ActivityNotFoundException e2) {
-                    Toast.makeText(this, "Ouvrez Paramètres > Applications > Commandes > Autorisations",
-                            Toast.LENGTH_LONG).show();
+    /** Dossier deja designe et toujours autorise, sinon null. */
+    private Uri dossierDonnees() {
+        String s = getSharedPreferences(REGLAGES, MODE_PRIVATE).getString(CLE_DOSSIER, "");
+        if (s == null || s.isEmpty()) return null;
+        Uri u = Uri.parse(s);
+        for (UriPermission p : getContentResolver().getPersistedUriPermissions()) {
+            if (p.isReadPermission() && u.equals(p.getUri())) return u;
+        }
+        return null;
+    }
+
+    /** Ouvre le selecteur de dossier d'Android, directement sur Documents/Android si possible. */
+    private void choisirDossier() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        i.putExtra(DocumentsContract.EXTRA_INITIAL_URI, Uri.parse(DOSSIER_PROPOSE));
+        try {
+            startActivityForResult(i, REQ_DOSSIER);
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, "Sélecteur de dossier indisponible sur ce téléphone", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_DOSSIER || resultCode != RESULT_OK || data == null || data.getData() == null) return;
+        Uri dossier = data.getData();
+        try {
+            getContentResolver().takePersistableUriPermission(dossier, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } catch (Exception e) {
+            Toast.makeText(this, "Ce dossier ne peut pas être mémorisé : " + e.getMessage(), Toast.LENGTH_LONG).show();
+            return;
+        }
+        getSharedPreferences(REGLAGES, MODE_PRIVATE).edit().putString(CLE_DOSSIER, dossier.toString()).apply();
+        verifierDonnees(true);
+    }
+
+    /** Cherche un fichier dans le dossier, sans tenir compte des majuscules (Article.xml, article.xml...). */
+    private Doc trouver(Uri dossier, String nom) {
+        Uri enfants = DocumentsContract.buildChildDocumentsUriUsingTree(
+                dossier, DocumentsContract.getTreeDocumentId(dossier));
+        String[] colonnes = {
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_SIZE,
+                DocumentsContract.Document.COLUMN_LAST_MODIFIED};
+        try (Cursor c = getContentResolver().query(enfants, colonnes, null, null, null)) {
+            if (c == null) return null;
+            while (c.moveToNext()) {
+                String n = c.getString(1);
+                if (n != null && n.equalsIgnoreCase(nom)) {
+                    return new Doc(DocumentsContract.buildDocumentUriUsingTree(dossier, c.getString(0)),
+                            c.getLong(2), c.getLong(3));
                 }
             }
-        } else {
-            requestPermissions(new String[]{Manifest.permission.READ_EXTERNAL_STORAGE}, REQ_STOCKAGE);
         }
+        return null;
+    }
+
+    private InputStream ouvrir(Doc d) throws Exception {
+        InputStream is = getContentResolver().openInputStream(d.uri);
+        if (is == null) throw new Exception("ouverture du fichier impossible");
+        return is;
     }
 
     /** Envoie a la page l'etat des donnees : "acces", "lecture", "pret" ou "erreur". */
@@ -216,15 +276,24 @@ public class MainActivity extends Activity {
      */
     private void verifierDonnees(boolean forcer) {
         if (!pagePrete || chargementEnCours) return;
-        if (!accesFichiers()) {
-            etatDonnees("acces", "Autorisez l'accès aux fichiers pour lire les articles et les clients.");
+        final Uri dossier = dossierDonnees();
+        if (dossier == null) {
+            etatDonnees("acces", "Indiquez le dossier qui contient Article.xml et Client.xml"
+                    + " (Stockage interne > Documents > Android).");
             return;
         }
-        final File dossier = dossierDonnees();
-        final File fArticles = Catalogue.trouver(dossier, FICHIER_ARTICLES);
-        final File fClients = Catalogue.trouver(dossier, FICHIER_CLIENTS);
-        final String sigA = Catalogue.signature(fArticles);
-        final String sigC = Catalogue.signature(fClients);
+        final Doc fArticles;
+        final Doc fClients;
+        try {
+            fArticles = trouver(dossier, FICHIER_ARTICLES);
+            fClients = trouver(dossier, FICHIER_CLIENTS);
+        } catch (Exception e) {
+            donneesChargees = false;
+            etatDonnees("erreur", "Dossier illisible : " + e.getMessage() + ". Choisissez-le à nouveau.");
+            return;
+        }
+        final String sigA = fArticles == null ? "absent" : fArticles.signature();
+        final String sigC = fClients == null ? "absent" : fClients.signature();
         if (donneesChargees && !forcer && sigA.equals(signatureArticles) && sigC.equals(signatureClients)) {
             return;   // rien n'a change depuis la derniere lecture
         }
@@ -232,7 +301,8 @@ public class MainActivity extends Activity {
             donneesChargees = false;
             catalogue.viderArticles();
             catalogue.viderClients();
-            etatDonnees("erreur", "Article.xml et Client.xml sont introuvables dans Documents/Android.");
+            etatDonnees("erreur", "Article.xml et Client.xml sont introuvables dans le dossier choisi."
+                    + " Choisissez le dossier Documents > Android.");
             return;
         }
 
@@ -243,14 +313,14 @@ public class MainActivity extends Activity {
             String erreur = null;
             try {
                 // Clients : petit fichier, relu a chaque fois
-                if (fClients != null) catalogue.lireClients(Xml.newPullParser(), fClients);
+                if (fClients != null) catalogue.lireClients(Xml.newPullParser(), ouvrir(fClients));
                 else catalogue.viderClients();
 
                 // Articles : gros fichier, relu seulement s'il a change
                 if (fArticles == null) {
                     catalogue.viderArticles();
                 } else if (forcer || !catalogue.lireCache(cache, sigA)) {
-                    catalogue.lireArticles(Xml.newPullParser(), fArticles,
+                    catalogue.lireArticles(Xml.newPullParser(), ouvrir(fArticles), fArticles.taille,
                             pc -> etatDonnees("lecture", "Lecture de Article.xml : " + pc + " %"));
                     try {
                         catalogue.ecrireCache(cache, sigA);
@@ -275,8 +345,8 @@ public class MainActivity extends Activity {
                 signatureArticles = sigA;
                 signatureClients = sigC;
                 String manque = "";
-                if (fArticles == null) manque = " Article.xml est introuvable dans Documents/Android.";
-                if (fClients == null) manque = " Client.xml est introuvable dans Documents/Android.";
+                if (fArticles == null) manque = " Article.xml est introuvable dans le dossier choisi.";
+                if (fClients == null) manque = " Client.xml est introuvable dans le dossier choisi.";
                 etatDonnees("pret", catalogue.nbArticles() + " articles et "
                         + catalogue.nbClients() + " clients chargés." + manque);
             });
@@ -387,10 +457,6 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(requestCode, permissions, results);
-        if (requestCode == REQ_STOCKAGE) {
-            verifierDonnees(false);
-            return;
-        }
         if (requestCode != REQ_MICRO) return;
         boolean ok = results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED;
         if (ecouteEnAttente) {
@@ -481,23 +547,9 @@ final class Catalogue {
 
     // ====== Fichiers ======
 
-    /** Cherche un fichier dans un dossier sans tenir compte des majuscules (Article.xml, article.xml...). */
-    static File trouver(File dossier, String nom) {
-        File direct = new File(dossier, nom);
-        if (direct.isFile()) return direct;
-        File[] liste = dossier.listFiles();
-        if (liste != null) {
-            for (File f : liste) {
-                if (f.isFile() && f.getName().equalsIgnoreCase(nom)) return f;
-            }
-        }
-        return null;
-    }
-
-    /** Empreinte d'un fichier : change des que le fichier est remplace. */
-    static String signature(File f) {
-        if (f == null) return "absent";
-        return VERSION_CACHE + "|" + f.length() + "|" + f.lastModified();
+    /** Empreinte d'un fichier (taille et date) : change des que le fichier est remplace. */
+    static String signature(long taille, long modifie) {
+        return VERSION_CACHE + "|" + taille + "|" + modifie;
     }
 
     // ====== Lecture des XML ======
@@ -528,10 +580,10 @@ final class Catalogue {
         }
     }
 
-    /** Lit Article.xml en entier. Retourne le nombre d'articles. */
-    int lireArticles(XmlPullParser p, File fichier, Progression prog) throws Exception {
+    /** Lit Article.xml en entier (taille = taille du fichier, pour l'avancement). Retourne le nombre d'articles. */
+    int lireArticles(XmlPullParser p, InputStream source, long taille, Progression prog) throws Exception {
         final ArrayList<Article> liste = new ArrayList<>(32768);
-        try (InputStream is = new BufferedInputStream(new Compteur(fichier, prog), 1 << 16)) {
+        try (InputStream is = new BufferedInputStream(new Compteur(source, taille, prog), 1 << 16)) {
             lire(p, is, CHAMPS_ARTICLE, v -> {
                 String code = v[0].trim();
                 String lib = nettoyer(v[1]);
@@ -548,9 +600,9 @@ final class Catalogue {
     }
 
     /** Lit Client.xml en entier. Retourne le nombre de clients. */
-    int lireClients(XmlPullParser p, File fichier) throws Exception {
+    int lireClients(XmlPullParser p, InputStream source) throws Exception {
         final ArrayList<Client> liste = new ArrayList<>(1024);
-        try (InputStream is = new BufferedInputStream(new FileInputStream(fichier), 1 << 16)) {
+        try (InputStream is = new BufferedInputStream(source, 1 << 16)) {
             lire(p, is, CHAMPS_CLIENT, v -> {
                 String code = v[0].trim();
                 String nom = nettoyer(v[1]);
@@ -795,9 +847,9 @@ final class Catalogue {
         private long lus = 0;
         private int dernier = -1;
 
-        Compteur(File f, Progression prog) throws IOException {
-            super(new FileInputStream(f));
-            this.total = Math.max(1, f.length());
+        Compteur(InputStream source, long taille, Progression prog) {
+            super(source);
+            this.total = Math.max(1, taille);
             this.prog = prog;
         }
 

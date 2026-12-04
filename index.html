@@ -56,7 +56,7 @@
   <!-- Etat des fichiers Article.xml et Client.xml (Stockage interne > Documents > Android) -->
   <div id="donnees">
     <div id="etatDonnees" style="color:#555;">Articles et clients : en attente...</div>
-    <button id="autoriser" style="display:none;">Autoriser l'accès aux fichiers</button>
+    <button id="autoriser" style="display:none;">Choisir le dossier des fichiers</button>
     <button id="relire" style="display:none;">Relire les fichiers</button>
   </div>
 </div>
@@ -269,7 +269,7 @@ function proposerArticles(phrase) {
   articleChoisi = null;
   document.getElementById("codeArticle").textContent = "-";
   if (nbArticles === 0) {
-    sugg.textContent = "Aucun article chargé : vérifiez Article.xml dans Documents/Android (voir en bas de la page 1).";
+    sugg.textContent = "Aucun article chargé : voir l'état des fichiers en bas de la page 1.";
     return;
   }
   const res = chercherArticles(phrase, 5);
@@ -291,7 +291,7 @@ function proposerArticles(phrase) {
 }
 
 // ====== ETAT DES DONNEES (envoye par l'application) ======
-// o.e : "acces" (autorisation a donner), "lecture" (en cours), "pret" ou "erreur"
+// o.e : "acces" (dossier a designer), "lecture" (en cours), "pret" ou "erreur"
 window.etatDonnees = (o) => {
   const etat = document.getElementById("etatDonnees");
   const autoriser = document.getElementById("autoriser");
@@ -299,7 +299,7 @@ window.etatDonnees = (o) => {
   nbArticles = o.a || 0;
   etat.textContent = o.m || "";
   etat.style.color = o.e === "pret" ? "#060" : (o.e === "lecture" ? "#555" : "#a00");
-  autoriser.style.display = o.e === "acces" ? "inline-block" : "none";
+  autoriser.style.display = (o.e === "acces" || o.e === "erreur") ? "inline-block" : "none";
   relire.style.display = (o.e === "pret" || o.e === "erreur") ? "inline-block" : "none";
   if (o.e === "pret" || o.e === "erreur") {
     try { CLIENTS = JSON.parse(Natif.lireClients()) || []; } catch (e) { CLIENTS = []; }
